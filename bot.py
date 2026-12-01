@@ -19,7 +19,7 @@ TICKERALL_API_KEY = os.getenv("TICKERALL_API_KEY")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 ALLOWED_CHAT_ID = int(os.getenv("TELEGRAM_CHAT_ID", "0"))
 
-SYMBOL = os.getenv("SYMBOL", "XAUUSDm")  # Padrão para Ouro na Exness MT5
+SYMBOL = os.getenv("SYMBOL", "XAUUSDm")
 TIMEFRAME = os.getenv("TIMEFRAME", "15m")
 LOT_SIZE = float(os.getenv("LOT_SIZE", "0.01"))
 STOP_LOSS_PCT = float(os.getenv("STOP_LOSS_PCT", "0.01"))
@@ -35,28 +35,29 @@ PADROES_PADRAO = {
     "tres_corvos": True, "marubozu_alta": True, "marubozu_baixa": True,
     "engolfo_alta": True, "engolfo_baixa": True,
 }
-
+280518
 class ExnessTickerClient:
     def _init_(self):
         self.client = Tickerall(api_key=TICKERALL_API_KEY)
-        self.session = self.client.sessions.get_active() # Pega a sessão que você conectou no site
-        if not self.session:
-            raise Exception("Nenhuma sessão ativa encontrada no TickerAll.")
+        # AQUI ESTÁ A CORREÇÃO: Mantém a sessão quente e reconecta se cair
+        self.session = self.client.sessions.keep_alive(
+            broker="mt5", 
+            server="Exness-MT5Trial11", 
+            account=15000342791, 
+            password="COLOQUE_A_SUA_SENHA_DA_EXNESS_AQUI"
+        )
         self.account_id = self.session.account_id
 
     async def get_candles(self, symbol, timeframe, limit=30):
-        # O TickerAll usa to_thread porque a lib é síncrona
         bars = await asyncio.to_thread(
             self.client.candles.get,
             self.account_id, symbol=symbol, timeframe=timeframe, count=limit
         )
-        # Converte para o formato [timestamp, open, high, low, close, volume]
         return [[b.time, b.open, b.high, b.low, b.close, b.volume] for b in bars]
 
     async def get_ticker(self, symbol):
-        # Pega o preço do candle mais recente
         bars = await self.get_candles(symbol, TIMEFRAME, 1)
-        return {"last": bars[-1][4]} # close do último candle
+        return {"last": bars[-1][4]}
 
     async def create_order(self, symbol, side, volume, stop_loss):
         return await asyncio.to_thread(
@@ -80,7 +81,6 @@ def carregar_estado() -> dict:
         if data.get("data") == hoje:
             data["padroes"] = padroes_mesclados
             return data
-        # Novo dia
         estado_novo = {"data": hoje, "entradas_hoje": 0, "pausado": data.get("pausado", False), "padroes": padroes_mesclados, "symbol": data.get("symbol", SYMBOL), "timeframe": data.get("timeframe", TIMEFRAME)}
         salvar_estado(estado_novo)
         return estado_novo
@@ -90,7 +90,7 @@ def carregar_estado() -> dict:
     return estado_novo
 
 def calcular_stop_loss(side, preco_entrada, sl_pct):
-    if side == "buy": return round(preco_entrada * (1 - sl_pct), 3) # 3 casas para Ouro
+    if side == "buy": return round(preco_entrada * (1 - sl_pct), 3)
     return round(preco_entrada * (1 + sl_pct), 3)
 
 def sinal_estrategia(candles, padroes_ativos):
@@ -165,7 +165,7 @@ async def loop_mercado(app):
                     await executar_entrada(ex_client, app, lado, motivo=padrao, symbol=estado["symbol"])
         except Exception as e:
             logger.error(f"Erro no loop: {e}")
-        await asyncio.sleep(60) # Checa a cada 60 segundos
+        await asyncio.sleep(60)
 
 # --- Comandos do Telegram ---
 def autorizado(update: Update) -> bool:
